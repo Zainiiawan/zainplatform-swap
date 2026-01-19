@@ -5,9 +5,18 @@ import React, { useState } from 'react';
 // In production: set VITE_API_URL to your backend URL (e.g., https://your-backend.vercel.app)
 const API_BASE = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? '' : '');
 
+// ZainPlatformRouter contract address (update after deployment)
+// If not set, approval will use 1inch router (not recommended)
+const ZAINPLATFORM_ROUTER_ADDRESS = import.meta.env.VITE_ROUTER_ADDRESS || '';
+
 // Warn in production if API_BASE is not set
 if (!import.meta.env.DEV && !API_BASE) {
   console.error('⚠️ VITE_API_URL environment variable is not set! Please set it in Vercel dashboard: Settings → Environment Variables → Add VITE_API_URL = your-backend-url.vercel.app');
+}
+
+// Warn if router address not set
+if (!ZAINPLATFORM_ROUTER_ADDRESS) {
+  console.warn('⚠️ ZAINPLATFORM_ROUTER_ADDRESS not set. Approvals will show "1inch" instead of "ZainPlatform". Set VITE_ROUTER_ADDRESS environment variable.');
 }
 
 const DEFAULT_TOKENS = [
@@ -197,54 +206,57 @@ export function SwapApp() {
         const needed = BigInt(weiAmount);
 
         if (allowance < needed) {
-          // Build approve tx via backend, then send via MetaMask
-          const approveRes = await fetch(
-            `${API_BASE}/api/approve-tx?tokenAddress=${encodeURIComponent(fromToken.address)}&amount=${encodeURIComponent(weiAmount)}`
-          );
-          const approveData = await approveRes.json();
-          if (!approveRes.ok) {
-            throw new Error(approveData.error || 'Failed to build approve tx');
-          }
-
-          const approveTx = approveData.tx || {};
+          // Approve ZainPlatformRouter directly (ensures MetaMask shows "ZainPlatform")
+          // Determine approval address: Use ZainPlatformRouter if set
+          let approveToAddress = ZAINPLATFORM_ROUTER_ADDRESS;
           
-          // Validate approve tx
-          if (!approveTx.to || typeof approveTx.to !== 'string' || !approveTx.to.match(/^0x[a-fA-F0-9]{40}$/)) {
-            throw new Error('Invalid approval transaction: missing or invalid "to" address');
+          if (!approveToAddress) {
+            // Fallback: Get from backend (but this will show 1inch)
+            const approveRes = await fetch(
+              `${API_BASE}/api/approve-tx?tokenAddress=${encodeURIComponent(fromToken.address)}&amount=${encodeURIComponent(weiAmount)}`
+            );
+            const approveData = await approveRes.json();
+            if (!approveRes.ok) {
+              throw new Error(approveData.error || 'Failed to build approve tx');
+            }
+            approveToAddress = approveData.tx?.to;
           }
 
-          // In mock mode, skip actual approval transaction
-          if (approveData.mock) {
-            setPopup({
-              type: 'success',
-              title: 'Approval Skipped (Mock Mode)',
-              message: 'Mock mode: approval skipped. Enable real mode for actual token approval.'
-            });
-          } else {
-            const approveParams = {
-              from: fromAddress,
-              to: approveTx.to,
-              data: approveTx.data || '0x',
-              value: toHexQuantity(approveTx.value || '0')
-            };
-
-            setPopup({
-              type: 'success',
-              title: 'Approval Required',
-              message: 'Please confirm token approval in MetaMask...'
-            });
-
-            const approveHash = await window.ethereum.request({
-              method: 'eth_sendTransaction',
-              params: [approveParams]
-            });
-
-            setPopup({
-              type: 'success',
-              title: 'Approved',
-              message: `Approval sent. Tx: ${approveHash}`
-            });
+          if (!approveToAddress || !approveToAddress.match(/^0x[a-fA-F0-9]{40}$/)) {
+            throw new Error('Invalid approval address. Please set VITE_ROUTER_ADDRESS environment variable with your ZainPlatformRouter contract address.');
           }
+
+          // Build approve transaction directly
+          // ERC20 approve function: approve(address spender, uint256 amount)
+          // Function selector: 0x095ea7b3
+          const approveFunctionSelector = '0x095ea7b3';
+          const spenderAddress = approveToAddress.slice(2).padStart(64, '0'); // Remove 0x, pad to 64 chars
+          const maxApproval = 'f'.repeat(64); // Max uint256 (2^256 - 1)
+          const approveData = approveFunctionSelector + spenderAddress + maxApproval;
+
+          setPopup({
+            type: 'success',
+            title: 'Approval Required',
+            message: 'Please approve ZainPlatform to spend your tokens...'
+          });
+
+          const approveParams = {
+            from: fromAddress,
+            to: fromToken.address, // Token contract address (not router)
+            data: approveData,
+            value: '0x0'
+          };
+
+          const approveHash = await window.ethereum.request({
+            method: 'eth_sendTransaction',
+            params: [approveParams]
+          });
+
+          setPopup({
+            type: 'success',
+            title: 'Approved',
+            message: `Approval confirmed. Tx: ${approveHash}`
+          });
         }
       }
 
@@ -265,7 +277,9 @@ export function SwapApp() {
       const data = await res.json();
 
       if (!res.ok) {
-        throw new Error(data.error || 'Failed to build swap transaction');
+        // Show user-friendly error message
+        const errorMessage = data.userMessage || data.message || data.error || 'Failed to build swap transaction';
+        throw new Error(errorMessage);
       }
 
       console.log('ZainPlatform swap tx:', data.tx);

@@ -4,6 +4,15 @@ const express = require('express');
 const axios = require('axios');
 const cors = require('cors');
 
+// Try to load encodeSwap helper (optional - only needed if custom router is enabled)
+let encodeSwapCallEthers;
+try {
+  encodeSwapCallEthers = require('./utils/encodeSwap').encodeSwapCallEthers;
+} catch (e) {
+  console.warn('encodeSwap helper not available. Custom router will be disabled.');
+  encodeSwapCallEthers = null;
+}
+
 const app = express();
 app.use(express.json());
 app.use(cors());
@@ -14,6 +23,8 @@ const ONEINCH_API_BASE = process.env.ONEINCH_API_BASE || 'https://api.1inch.dev'
 const ONEINCH_API_KEY = process.env.ONEINCH_API_KEY || ''; // put your key in .env
 const ONEINCH_CHAIN_ID = process.env.ONEINCH_CHAIN_ID || '1'; // 1 = Ethereum mainnet
 const MOCK_MODE = process.env.MOCK_MODE === 'true'; // when true, return mock data without calling 1inch
+const ZAINPLATFORM_ROUTER_ADDRESS = process.env.ZAINPLATFORM_ROUTER_ADDRESS || '';
+const USE_CUSTOM_ROUTER = ZAINPLATFORM_ROUTER_ADDRESS && ZAINPLATFORM_ROUTER_ADDRESS.length > 0;
 
 // Simple mock responses for offline/dev use
 function mockResponse(path, params) {
@@ -31,15 +42,16 @@ function mockResponse(path, params) {
   }
 
   if (path === '/swap') {
+    // Return mock response that looks like real 1inch response
+    // This allows frontend to test the flow without real API calls
     return {
       mock: true,
       platform: 'ZainPlatform (mock)',
       tx: {
-        // Use a valid Ethereum address format (Uniswap V2 Router on mainnet) for testing
-        // MetaMask will accept this address format, but transaction won't execute real swap
-        to: '0x7a250d5630B4cF539739dF2C5dAcb4c659F2488D',
-        data: '0x' + '0'.repeat(64), // Valid hex data format
-        value: '0',
+        // Use 1inch router address for mock (will be replaced by ZainPlatformRouter if enabled)
+        to: '0x111111125421ca6dc452d289314280a0f8842a65', // 1inch router
+        data: '0x' + '12'.repeat(100), // Mock calldata (valid hex)
+        value: params.amount || '0',
         gas: '250000',
         gasPrice: '20000000000' // 20 gwei
       },
@@ -91,6 +103,15 @@ async function callOneInch(path, params = {}) {
       Authorization: `Bearer ${ONEINCH_API_KEY}`
     }
   });
+
+  // Log response for debugging
+  if (path === '/swap') {
+    console.log('[ZainPlatform][1inch Response]', {
+      hasTx: !!response.data?.tx,
+      txTo: response.data?.tx?.to,
+      txDataLength: response.data?.tx?.data?.length
+    });
+  }
 
   return response.data;
 }
@@ -225,15 +246,53 @@ app.post('/api/swap', async (req, res) => {
       mock: MOCK_MODE
     });
 
+    // 1inch API requires slippage or minReturn - default to 1% if not provided
+    const slippageValue = slippage || '1'; // Default 1% slippage
+    
     const data = await callOneInch('/swap', {
       src,
       dst,
       amount,
       fromAddress,
-      slippage,
+      slippage: slippageValue,
       receiver,
       referrer
     });
+
+    // Validate response
+    if (!data || !data.tx) {
+      console.error('[ZainPlatform][SWAP] Invalid 1inch response:', JSON.stringify(data, null, 2));
+      throw new Error('Invalid response from 1inch API: missing tx object. Response: ' + JSON.stringify(data));
+    }
+
+    // Ensure tx object has required fields
+    if (!data.tx.to || !data.tx.data) {
+      console.error('[ZainPlatform][SWAP] Incomplete tx object:', JSON.stringify(data.tx, null, 2));
+      throw new Error('Incomplete transaction object from 1inch API');
+    }
+
+    // If custom router is enabled, wrap the swap call
+    let finalTx = data.tx;
+    if (USE_CUSTOM_ROUTER && !data.mock && encodeSwapCallEthers && data.tx.data) {
+      try {
+        // Encode 1inch calldata into ZainPlatformRouter.swap() call
+        const encodedData = encodeSwapCallEthers(data.tx.data);
+        
+        finalTx = {
+          ...data.tx,
+          to: ZAINPLATFORM_ROUTER_ADDRESS,  // Use our router instead of 1inch
+          data: encodedData  // Wrapped swap() call
+        };
+        
+        console.log('[ZainPlatform][SWAP] Using custom router:', ZAINPLATFORM_ROUTER_ADDRESS);
+      } catch (e) {
+        console.error('[ZainPlatform][SWAP] Failed to encode swap call:', e.message, e.stack);
+        // Fallback to 1inch router if encoding fails
+        finalTx = data.tx;
+      }
+    } else {
+      console.log('[ZainPlatform][SWAP] Using 1inch router directly');
+    }
 
     // data.tx contains transaction object (to, data, value, gas, etc.)
     // You can choose:
@@ -242,13 +301,39 @@ app.post('/api/swap', async (req, res) => {
     res.json({
       platform: 'ZainPlatform',
       message: 'Swap built successfully',
-      tx: data.tx,
-      mock: Boolean(data.mock)
+      tx: finalTx,
+      mock: Boolean(data.mock),
+      router: USE_CUSTOM_ROUTER ? 'ZainPlatformRouter' : '1inch'
     });
   } catch (err) {
-    console.error('Swap error:', err.response?.data || err.message);
+    console.error('Swap error:', err);
+    console.error('Error stack:', err.stack);
+    console.error('Error response:', err.response?.data);
+    
     const errorMsg = err.message || 'Failed to build swap transaction';
-    const details = err.response?.data || err.message;
+    const errorData = err.response?.data || {};
+    const errorDescription = errorData.description || errorMsg;
+    
+    // Handle 1inch API errors gracefully
+    if (err.response?.status === 400) {
+      // Balance errors
+      if (errorDescription.includes('Not enough') || errorDescription.includes('balance')) {
+        return res.status(400).json({
+          error: 'Insufficient Balance',
+          message: errorDescription,
+          userMessage: 'Your wallet does not have enough balance for this swap. Please check your wallet balance.',
+          details: errorData
+        });
+      }
+      
+      // Other 400 errors from 1inch
+      return res.status(400).json({
+        error: 'Swap Request Invalid',
+        message: errorDescription,
+        userMessage: errorDescription,
+        details: errorData
+      });
+    }
     
     // Helpful error message if API key is missing
     if (errorMsg.includes('ONEINCH_API_KEY')) {
@@ -260,7 +345,14 @@ app.post('/api/swap', async (req, res) => {
       });
     }
     
-    res.status(500).json({ error: 'Failed to build swap transaction', details });
+    // More detailed error response
+    res.status(500).json({ 
+      error: 'Failed to build swap transaction', 
+      message: errorMsg,
+      userMessage: errorDescription,
+      details: errorData,
+      stack: process.env.NODE_ENV === 'development' ? err.stack : undefined
+    });
   }
 });
 

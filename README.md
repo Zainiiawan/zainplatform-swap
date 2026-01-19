@@ -1,151 +1,206 @@
-# ZainPlatform - Hidden 1inch Token Swap Platform
+# ZainPlatform - Token Swap Platform
 
-## 📋 Project Overview
+A production-ready token swap platform that uses 1inch Aggregation Protocol under the hood while maintaining complete ZainPlatform branding. Users interact only with ZainPlatform - 1inch is completely hidden from the frontend and user experience.
 
-**ZainPlatform** is a token swap platform that uses **1inch aggregation API** on the backend while displaying only **ZainPlatform branding** on the frontend. Users interact with a clean, branded interface while all 1inch integration remains hidden in the backend.
+## 🎯 Features
 
-### Key Features:
-- ✅ **Hidden 1inch Integration**: Backend uses 1inch API, frontend shows only ZainPlatform branding
-- ✅ **MetaMask Integration**: Connect wallet, approve tokens, execute swaps
-- ✅ **Real Blockchain Swaps**: Production-ready with real token swaps on Ethereum mainnet
-- ✅ **ERC20 Token Support**: Native ETH and ERC20 tokens (USDC, USDT, etc.)
-- ✅ **Automatic Token Approval**: Handles ERC20 approvals automatically
-- ✅ **Network Switching**: Auto-switches MetaMask to required network
-- ✅ **Vercel Ready**: Deployed and tested on Vercel
+- ✅ **Custom Branding**: Complete ZainPlatform branding - no 1inch logos or names visible
+- ✅ **MetaMask Integration**: Seamless wallet connection and transaction signing
+- ✅ **Custom Router Contract**: `ZainPlatformRouter` hides 1inch from MetaMask approvals
+- ✅ **Real-time Quotes**: Get live swap quotes from 1inch API
+- ✅ **ERC20 Token Support**: Swap any ERC20 token on Ethereum mainnet
+- ✅ **Error Handling**: User-friendly error messages and popups
+- ✅ **Production Ready**: Real transactions with proper error handling
 
----
+## 🏗️ Architecture
 
-## 🏗️ Project Structure
+```
+┌─────────────┐         ┌──────────────┐         ┌─────────────┐
+│   Frontend  │────────▶│   Backend    │────────▶│  1inch API  │
+│  (React)    │         │  (Express)   │         │             │
+└─────────────┘         └──────────────┘         └─────────────┘
+       │                        │
+       │                        │
+       ▼                        ▼
+┌─────────────┐         ┌──────────────┐
+│  MetaMask   │         │ZainPlatform  │
+│   Wallet    │         │   Router     │
+└─────────────┘         │  Contract    │
+                        └──────────────┘
+                                │
+                                ▼
+                        ┌──────────────┐
+                        │  1inch       │
+                        │  Router      │
+                        └──────────────┘
+```
+
+### Flow
+
+1. **User connects wallet** → MetaMask integration
+2. **User selects tokens** → Frontend shows ZainPlatform UI
+3. **Frontend requests quote** → Backend calls 1inch API
+4. **User approves tokens** → Approves `ZainPlatformRouter` (not 1inch)
+5. **User executes swap** → Transaction goes to `ZainPlatformRouter`
+6. **Router forwards** → Internally calls 1inch router
+7. **Swap completes** → User sees success popup
+
+## 📁 Project Structure
 
 ```
 task/
-├── backend/                 # Node.js + Express API Server
+├── backend/                 # Node.js/Express backend
+│   ├── server.js           # Main Express server
 │   ├── api/
-│   │   └── index.js        # Vercel serverless function entry point
-│   ├── server.js           # Main Express server (local dev)
-│   ├── package.json        # Backend dependencies
-│   ├── vercel.json         # Vercel deployment config
-│   └── .env                # Environment variables (not in git)
+│   │   └── index.js        # Vercel serverless wrapper
+│   ├── utils/
+│   │   └── encodeSwap.js   # Router swap encoding utility
+│   ├── package.json
+│   └── .env                # Environment variables
 │
-├── frontend/               # React + Vite Frontend
+├── frontend/                # React/Vite frontend
 │   ├── src/
-│   │   ├── main.jsx        # React entry point
-│   │   ├── swap-app.jsx   # Main swap UI component
-│   │   └── styles.css      # Styling
-│   ├── index.html          # HTML template
-│   ├── package.json        # Frontend dependencies
+│   │   └── swap-app.jsx    # Main swap component
 │   ├── vite.config.mjs     # Vite configuration
-│   └── vercel.json         # Vercel deployment config
+│   ├── package.json
+│   └── .env.local          # Environment variables
+│
+├── contracts/              # Smart contracts
+│   └── ZainPlatformRouter.sol  # Custom router contract
 │
 └── README.md               # This file
 ```
 
----
-
 ## 🚀 Quick Start
 
-### Prerequisites:
-- Node.js 18+ installed
-- npm or yarn
-- MetaMask browser extension (for testing swaps)
-- 1inch API key (get from https://portal.1inch.dev/)
+### Prerequisites
 
-### Local Development:
+- Node.js 18+ and npm
+- MetaMask browser extension
+- 1inch API key ([Get one here](https://portal.1inch.dev/))
+- Ethereum mainnet wallet with test ETH/tokens
 
-#### 1. Backend Setup:
+### Installation
+
+#### 1. Clone Repository
+
+```bash
+git clone <repository-url>
+cd task
+```
+
+#### 2. Backend Setup
+
 ```bash
 cd backend
 npm install
 ```
 
-Create `.env` file:
+Create `backend/.env`:
+
 ```env
 PORT=4001
 ONEINCH_API_BASE=https://api.1inch.dev
-ONEINCH_API_KEY=YOUR_1INCH_API_KEY_HERE
+ONEINCH_API_KEY=your_1inch_api_key_here
 ONEINCH_CHAIN_ID=1
 MOCK_MODE=false
+ZAINPLATFORM_ROUTER_ADDRESS=  # Leave empty until contract deployed
 ```
 
-Start backend:
-```bash
-npm start
-```
-Backend runs on `http://localhost:4001`
+#### 3. Frontend Setup
 
-#### 2. Frontend Setup:
 ```bash
 cd frontend
 npm install
+```
+
+Create `frontend/.env.local`:
+
+```env
+VITE_API_URL=http://localhost:4001
+VITE_ROUTER_ADDRESS=  # Leave empty until contract deployed
+```
+
+### Running Locally
+
+#### Start Backend
+
+```bash
+cd backend
+npm start
+```
+
+Backend will run on `http://localhost:4001`
+
+#### Start Frontend
+
+```bash
+cd frontend
 npm run dev
 ```
-Frontend runs on `http://localhost:5173`
 
----
+Frontend will run on `http://localhost:5173`
 
 ## 🔧 Configuration
 
-### Backend Environment Variables:
+### Backend Environment Variables
 
-| Variable | Description | Default | Required |
-|----------|-------------|---------|----------|
-| `PORT` | Server port | `4001` | No |
-| `ONEINCH_API_BASE` | 1inch API base URL | `https://api.1inch.dev` | No |
-| `ONEINCH_API_KEY` | 1inch API key | - | **Yes** |
-| `ONEINCH_CHAIN_ID` | Blockchain chain ID | `1` (Ethereum) | No |
-| `MOCK_MODE` | Enable mock mode | `false` | No |
+| Variable | Description | Required | Default |
+|----------|-------------|----------|---------|
+| `PORT` | Backend server port | No | `4001` |
+| `ONEINCH_API_BASE` | 1inch API base URL | No | `https://api.1inch.dev` |
+| `ONEINCH_API_KEY` | Your 1inch API key | **Yes** | - |
+| `ONEINCH_CHAIN_ID` | Blockchain chain ID | No | `1` (Ethereum) |
+| `MOCK_MODE` | Enable mock mode for testing | No | `false` |
+| `ZAINPLATFORM_ROUTER_ADDRESS` | Deployed router contract address | No* | - |
 
-**Chain IDs:**
-- `1` = Ethereum Mainnet
-- `56` = BSC (Binance Smart Chain)
-- `137` = Polygon
-- `42161` = Arbitrum
-- `10` = Optimism
+*Required for custom router functionality
 
-### Frontend Environment Variables:
+### Frontend Environment Variables
 
-| Variable | Description | Required |
-|----------|-------------|----------|
-| `VITE_API_URL` | Backend API URL | **Yes** (Production) |
+| Variable | Description | Required | Default |
+|----------|-------------|----------|---------|
+| `VITE_API_URL` | Backend API URL | **Yes** | - |
+| `VITE_ROUTER_ADDRESS` | Deployed router contract address | No* | - |
 
-**Local Development:** Empty (uses Vite proxy)  
-**Production:** Set to backend URL (e.g., `https://your-backend.vercel.app`)
-
----
+*Required for custom router functionality
 
 ## 📡 API Endpoints
 
-### Backend API Routes:
+### Backend API
+
+All endpoints are prefixed with `/api`
 
 #### `GET /api/config`
-Get platform configuration (chainId, mock mode).
+Get platform configuration.
 
 **Response:**
 ```json
 {
   "platform": "ZainPlatform",
   "chainId": 1,
-  "mock": false
+  "mock": false,
+  "zainPlatformRouterAddress": "0x..."
 }
 ```
 
 #### `GET /api/quote`
-Get swap quote (estimated output, gas, etc.).
+Get swap quote.
 
 **Query Parameters:**
-- `src` (required): Source token address
-- `dst` (required): Destination token address
-- `amount` (required): Amount in smallest unit (wei)
-- `fromAddress` (optional): Wallet address
-- `slippage` (optional): Slippage tolerance
+- `src` - Source token address
+- `dst` - Destination token address
+- `amount` - Amount to swap (in wei)
+- `fromAddress` - User wallet address
+- `slippage` - Slippage tolerance (optional, default: 1%)
 
 **Response:**
 ```json
 {
   "platform": "ZainPlatform",
-  "toTokenAmount": "1000000",
-  "estimatedGas": "150000",
-  ...
+  "fromTokenAmount": "1000000000000000000",
+  "toTokenAmount": "3500000000",
+  "estimatedGas": "150000"
 }
 ```
 
@@ -159,7 +214,7 @@ Build swap transaction.
   "dst": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
   "amount": "1000000000000000000",
   "fromAddress": "0x...",
-  "slippage": 1
+  "slippage": "1"
 }
 ```
 
@@ -172,189 +227,232 @@ Build swap transaction.
     "to": "0x...",
     "data": "0x...",
     "value": "0",
-    "gas": "250000"
-  }
+    "gas": "250000",
+    "gasPrice": "20000000000"
+  },
+  "router": "ZainPlatformRouter"
 }
 ```
 
 #### `GET /api/allowance`
-Check ERC20 token allowance.
+Check token allowance.
 
 **Query Parameters:**
-- `tokenAddress` (required): ERC20 token address
-- `walletAddress` (required): Wallet address
+- `tokenAddress` - Token contract address
+- `walletAddress` - User wallet address
+
+**Response:**
+```json
+{
+  "allowance": "1000000000000000000"
+}
+```
 
 #### `GET /api/approve-tx`
-Build ERC20 approval transaction.
+Build approval transaction.
 
 **Query Parameters:**
-- `tokenAddress` (required): ERC20 token address
-- `amount` (optional): Approval amount
+- `tokenAddress` - Token contract address
+- `amount` - Amount to approve (in wei)
+- `spender` - Spender address (optional, defaults to router)
 
----
+**Response:**
+```json
+{
+  "tx": {
+    "to": "0x...",
+    "data": "0x...",
+    "value": "0",
+    "gas": "50000"
+  }
+}
+```
 
-## 🔒 Security Features
+## 🔐 Smart Contract
 
-### ✅ Implemented:
-- API keys stored in environment variables (not in code)
-- `.env` files excluded from git (`.gitignore`)
-- CORS enabled for frontend-backend communication
-- Input validation on all API endpoints
-- Transaction validation before MetaMask submission
+### ZainPlatformRouter
 
-### ⚠️ Security Notes:
-- **Never commit `.env` files** to git
-- **Never expose API keys** in frontend code
-- **Use HTTPS** in production
-- **Validate all user inputs** before processing
-- **Rate limiting** recommended for production (not implemented)
+A custom router contract that forwards swap calls to 1inch Aggregation Router while maintaining ZainPlatform branding.
 
----
+**Key Features:**
+- Users approve `ZainPlatformRouter` (not 1inch)
+- MetaMask shows "ZainPlatform" as spender
+- Contract forwards swaps to 1inch internally
+- Owner controls for emergency stops
+- Pause functionality
 
-## 🧪 Testing
+**Contract Address:**
+- Ethereum Mainnet: `[Deploy to get address]`
 
-### Manual Testing:
+**Deployment:**
+```bash
+# Using Hardhat/Foundry/Remix
+# Deploy ZainPlatformRouter.sol to mainnet
+# No constructor parameters needed
+```
 
-1. **Backend Health Check:**
+**After Deployment:**
+1. Verify contract on Etherscan
+2. Add address to backend `.env`: `ZAINPLATFORM_ROUTER_ADDRESS=0x...`
+3. Add address to frontend `.env.local`: `VITE_ROUTER_ADDRESS=0x...`
+4. Restart backend and frontend
+
+## 🚢 Deployment
+
+### Backend (Vercel)
+
+1. **Install Vercel CLI:**
    ```bash
-   curl http://localhost:4001/api/config
+   npm i -g vercel
    ```
 
-2. **Frontend Test:**
-   - Open `http://localhost:5173`
-   - Connect MetaMask wallet
-   - Select tokens (ETH → USDC)
+2. **Deploy:**
+   ```bash
+   cd backend
+   vercel
+   ```
+
+3. **Set Environment Variables in Vercel Dashboard:**
+   - `ONEINCH_API_KEY`
+   - `ONEINCH_CHAIN_ID`
+   - `ZAINPLATFORM_ROUTER_ADDRESS` (after contract deployment)
+
+### Frontend (Vercel)
+
+1. **Deploy:**
+   ```bash
+   cd frontend
+   vercel
+   ```
+
+2. **Set Environment Variables in Vercel Dashboard:**
+   - `VITE_API_URL` - Your backend Vercel URL
+   - `VITE_ROUTER_ADDRESS` - Deployed router contract address
+
+## 💻 Usage
+
+### For Users
+
+1. **Connect Wallet:**
+   - Click "Connect Wallet" button
+   - Approve MetaMask connection
+   - Ensure you're on Ethereum Mainnet
+
+2. **Select Tokens:**
+   - Choose source token (e.g., ETH)
+   - Choose destination token (e.g., USDC)
    - Enter amount
-   - Click "Get Quote"
-   - Click "Swap via ZainPlatform"
-   - Confirm transaction in MetaMask
 
-### Mock Mode Testing:
+3. **Get Quote:**
+   - Quote is fetched automatically
+   - Review estimated output and gas
 
-Set `MOCK_MODE=true` in backend `.env`:
-- Returns mock data without calling 1inch API
-- No real transactions executed
-- Useful for UI testing without API key
+4. **Approve (if ERC20):**
+   - If swapping ERC20 token, approve first
+   - MetaMask will show "ZainPlatform" as spender
+   - Confirm approval transaction
 
----
+5. **Execute Swap:**
+   - Click "Swap" button
+   - Review transaction in MetaMask
+   - Confirm transaction
+   - Wait for confirmation
 
-## 📦 Deployment
+6. **Success:**
+   - See success popup
+   - Check transaction on Etherscan
 
-### Vercel Deployment:
+### For Developers
 
-#### Backend:
-1. Push backend code to GitHub
-2. Vercel Dashboard → New Project → Import GitHub repo
-3. Root Directory: `backend`
-4. Framework: Other
-5. Environment Variables:
-   ```
-   ONEINCH_API_BASE=https://api.1inch.dev
-   ONEINCH_API_KEY=YOUR_KEY
-   ONEINCH_CHAIN_ID=1
-   MOCK_MODE=false
-   ```
-6. Deploy → Note backend URL
+#### Adding New Tokens
 
-#### Frontend:
-1. Push frontend code to GitHub
-2. Vercel Dashboard → New Project → Import GitHub repo
-3. Root Directory: `frontend`
-4. Framework: Vite (auto-detect)
-5. Environment Variables:
-   ```
-   VITE_API_URL=https://your-backend.vercel.app
-   ```
-6. Deploy
+Edit `frontend/src/swap-app.jsx`:
 
----
+```javascript
+const DEFAULT_TOKENS = [
+  { symbol: 'ETH', address: '0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE' },
+  { symbol: 'USDC', address: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48' },
+  { symbol: 'USDT', address: '0xdAC17F958D2ee523a2206206994597C13D831ec7' },
+  // Add your token here
+  { symbol: 'YOUR_TOKEN', address: '0x...' }
+];
+```
+
+#### Customizing UI
+
+- Edit `frontend/src/swap-app.jsx` for UI changes
+- All branding is "ZainPlatform" - no 1inch references
+
+#### Testing
+
+**Mock Mode:**
+Set `MOCK_MODE=true` in backend `.env` to test without real API calls.
+
+**Test Tokens:**
+Use testnet tokens or small amounts on mainnet for testing.
 
 ## 🐛 Troubleshooting
 
-### Common Issues:
+### Common Issues
 
-#### 404 Errors on `/api/*`:
-- **Local:** Ensure backend is running on port 4001
-- **Production:** Check `VITE_API_URL` is set correctly
+#### 1. "Failed to load resource: 404"
+**Solution:** Ensure backend is running on correct port and frontend `VITE_API_URL` is set correctly.
 
-#### "Invalid API key":
-- Verify `ONEINCH_API_KEY` in environment variables
-- Check API key is valid at https://portal.1inch.dev/
-- Ensure Swap API is enabled in 1inch portal
+#### 2. "Invalid API key"
+**Solution:** Check `ONEINCH_API_KEY` in backend `.env` file.
 
-#### MetaMask Errors:
-- Ensure MetaMask is installed and unlocked
-- Check network matches `ONEINCH_CHAIN_ID`
-- Verify wallet has sufficient balance
+#### 3. "Not enough balance"
+**Solution:** Ensure wallet has sufficient balance for swap + gas fees.
 
-#### CORS Errors:
-- Backend CORS is enabled by default
-- Check backend URL is correct in frontend
+#### 4. "MetaMask shows 1inch instead of ZainPlatform"
+**Solution:** 
+- Deploy `ZainPlatformRouter` contract
+- Set `ZAINPLATFORM_ROUTER_ADDRESS` in backend `.env`
+- Set `VITE_ROUTER_ADDRESS` in frontend `.env.local`
+- Restart both servers
 
----
+#### 5. "Cannot find module 'ethers'"
+**Solution:** Run `npm install` in backend directory.
 
-## 📝 Code Audit Notes
+### Debug Mode
 
-### Architecture:
-- **Separation of Concerns**: Backend handles all 1inch integration, frontend only displays UI
-- **No 1inch Branding Exposure**: All 1inch URLs, API keys, and branding hidden in backend
-- **Clean API Design**: RESTful endpoints with proper error handling
+Enable detailed logging:
+- Backend: Check console output
+- Frontend: Open browser DevTools → Console
 
-### Code Quality:
-- **Error Handling**: Try-catch blocks on all async operations
-- **Input Validation**: All API endpoints validate required parameters
-- **Type Safety**: Proper data type checks before processing
-- **Comments**: Code is commented for clarity
+## 📝 License
 
-### Dependencies:
-- **Backend**: Express, Axios, CORS, dotenv
-- **Frontend**: React, Vite, MetaMask integration
-- **No Vulnerable Packages**: All dependencies are latest stable versions
+MIT License
 
-### Security Audit Checklist:
-- ✅ No hardcoded secrets
-- ✅ Environment variables for sensitive data
-- ✅ Input validation implemented
-- ✅ CORS properly configured
-- ✅ Error messages don't expose sensitive info
-- ⚠️ Rate limiting not implemented (recommended for production)
-- ⚠️ Request logging recommended for production
+## 🤝 Contributing
 
----
+1. Fork the repository
+2. Create feature branch
+3. Commit changes
+4. Push to branch
+5. Create Pull Request
 
-## 📄 License
-
-This project is proprietary software. All rights reserved.
-
----
-
-## 👥 Support
+## 📞 Support
 
 For issues or questions:
-1. Check troubleshooting section above
-2. Review Vercel deployment logs
-3. Check browser console for frontend errors
-4. Check backend terminal logs for API errors
+- Check existing issues
+- Create new issue with details
+- Include error logs and steps to reproduce
 
----
+## 🔒 Security
 
-## 🔄 Version History
-
-- **v1.0.0** (Current)
-  - Initial release
-  - Hidden 1inch integration
-  - MetaMask wallet integration
-  - Real blockchain swaps
-  - Vercel deployment ready
-
----
+- Never commit `.env` files
+- Keep API keys secure
+- Verify contract code before deployment
+- Use testnet for initial testing
+- Audit smart contracts before mainnet deployment
 
 ## 📚 Additional Resources
 
-- **1inch API Docs**: https://docs.1inch.dev/
-- **1inch Developer Portal**: https://portal.1inch.dev/
-- **MetaMask Docs**: https://docs.metamask.io/
-- **Vercel Docs**: https://vercel.com/docs
+- [1inch API Documentation](https://docs.1inch.io/)
+- [MetaMask Documentation](https://docs.metamask.io/)
+- [Ethereum Documentation](https://ethereum.org/en/developers/)
+- [Vercel Documentation](https://vercel.com/docs)
 
 ---
 
