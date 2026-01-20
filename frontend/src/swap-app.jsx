@@ -1,23 +1,8 @@
 import React, { useState } from 'react';
+import { ethers } from 'ethers';
 
-// API base URL - use environment variable in production, or relative path in dev (Vite proxy handles it)
-// In development: empty string uses Vite proxy (see vite.config.mjs)
-// In production: set VITE_API_URL to your backend URL (e.g., https://your-backend.vercel.app)
-const API_BASE = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? '' : '');
-
-// ZainPlatformRouter contract address (update after deployment)
-// If not set, approval will use 1inch router (not recommended)
+const API_BASE_DEFAULT = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? '' : '');
 const ZAINPLATFORM_ROUTER_ADDRESS = import.meta.env.VITE_ROUTER_ADDRESS || '';
-
-// Warn in production if API_BASE is not set
-if (!import.meta.env.DEV && !API_BASE) {
-  console.error('⚠️ VITE_API_URL environment variable is not set! Please set it in Vercel dashboard: Settings → Environment Variables → Add VITE_API_URL = your-backend-url.vercel.app');
-}
-
-// Warn if router address not set
-if (!ZAINPLATFORM_ROUTER_ADDRESS) {
-  console.warn('⚠️ ZAINPLATFORM_ROUTER_ADDRESS not set. Approvals will show "1inch" instead of "ZainPlatform". Set VITE_ROUTER_ADDRESS environment variable.');
-}
 
 const DEFAULT_TOKENS = [
   { symbol: 'ETH', address: '0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE' },
@@ -26,6 +11,13 @@ const DEFAULT_TOKENS = [
 ];
 
 const NATIVE_TOKEN = '0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE';
+
+const ERC20_ABI = [
+  'function allowance(address owner, address spender) view returns (uint256)',
+  'function approve(address spender, uint256 amount) returns (bool)',
+  'function balanceOf(address owner) view returns (uint256)',
+  'function decimals() view returns (uint8)'
+];
 
 function toHexQuantity(value) {
   if (value === undefined || value === null) return undefined;
@@ -38,15 +30,28 @@ function toHexQuantity(value) {
   }
 }
 
-export function SwapApp() {
+async function getTokenDecimals(provider, tokenAddress) {
+  const token = new ethers.Contract(tokenAddress, ERC20_ABI, provider);
+  const decimals = await token.decimals();
+  return Number(decimals);
+}
+
+function parseInputAmountToUnits(amountInput, decimals) {
+  const s = String(amountInput ?? '').trim();
+  if (!s) return null;
+  return ethers.parseUnits(s, decimals);
+}
+
+export function SwapApp({ apiBase: apiBaseProp } = {}) {
+  const apiBase = apiBaseProp || API_BASE_DEFAULT;
   const [fromToken, setFromToken] = useState(DEFAULT_TOKENS[0]);
   const [toToken, setToToken] = useState(DEFAULT_TOKENS[1]);
   const [amount, setAmount] = useState('');
-  const [fromAddress, setFromAddress] = useState(''); // can be auto-filled by MetaMask
+  const [fromAddress, setFromAddress] = useState('');
   const [quote, setQuote] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [popup, setPopup] = useState(null); // { type: 'success'|'error', title, message }
+  const [popup, setPopup] = useState(null);
   const [walletConnected, setWalletConnected] = useState(false);
   const [walletChainId, setWalletChainId] = useState(null);
   const [requiredChainId, setRequiredChainId] = useState(null);
@@ -56,7 +61,7 @@ export function SwapApp() {
 
   const fetchConfig = async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/config`);
+      const res = await fetch(`${apiBase}/api/config`);
       const data = await res.json();
       if (res.ok) {
         setRequiredChainId(data.chainId);
@@ -138,7 +143,19 @@ export function SwapApp() {
 
     try {
       setLoading(true);
-      const weiAmount = BigInt(Math.floor(Number(amount) * 1e18)).toString();
+      const provider = hasMetaMask ? new ethers.BrowserProvider(window.ethereum) : null;
+      const decimals =
+        fromToken.address === NATIVE_TOKEN
+          ? 18
+          : provider
+            ? await getTokenDecimals(provider, fromToken.address)
+            : 18;
+
+      const units = parseInputAmountToUnits(amount, decimals);
+      if (!units || units <= 0n) {
+        throw new Error('Please enter a valid amount.');
+      }
+      const weiAmount = units.toString();
 
       const params = new URLSearchParams({
         src: fromToken.address,
@@ -146,7 +163,7 @@ export function SwapApp() {
         amount: weiAmount
       });
 
-      const res = await fetch(`${API_BASE}/api/quote?${params.toString()}`);
+      const res = await fetch(`${apiBase}/api/quote?${params.toString()}`);
       const data = await res.json();
 
       if (!res.ok) {
@@ -190,78 +207,89 @@ export function SwapApp() {
       const okNetwork = await switchNetworkIfNeeded();
       if (!okNetwork) return;
 
-      const weiAmount = BigInt(Math.floor(Number(amount) * 1e18)).toString();
+      const provider = new ethers.BrowserProvider(window.ethereum);
+      const signer = await provider.getSigner();
+      const owner = fromAddress || (await signer.getAddress());
 
-      // 1) If ERC20 (not native), check allowance + approve if needed
+      const decimals =
+        fromToken.address === NATIVE_TOKEN ? 18 : await getTokenDecimals(provider, fromToken.address);
+      const units = parseInputAmountToUnits(amount, decimals);
+      if (!units || units <= 0n) {
+        throw new Error('Please enter a valid amount.');
+      }
+      const weiAmount = units.toString();
+
       if (fromToken.address !== NATIVE_TOKEN) {
-        const allowanceRes = await fetch(
-          `${API_BASE}/api/allowance?tokenAddress=${encodeURIComponent(fromToken.address)}&walletAddress=${encodeURIComponent(fromAddress)}`
-        );
-        const allowanceData = await allowanceRes.json();
-        if (!allowanceRes.ok) {
-          throw new Error(allowanceData.error || 'Failed to check allowance');
+        const token = new ethers.Contract(fromToken.address, ERC20_ABI, signer);
+        const needed = units;
+
+        // Determine spender (our router if set; otherwise ask backend/1inch for spender)
+        let spender = ZAINPLATFORM_ROUTER_ADDRESS;
+        if (!spender) {
+          const approveRes = await fetch(
+            `${apiBase}/api/approve-tx?tokenAddress=${encodeURIComponent(fromToken.address)}&amount=${encodeURIComponent(weiAmount)}`
+          );
+          const approveData = await approveRes.json();
+          if (!approveRes.ok) {
+            throw new Error(approveData.error || 'Failed to get spender address');
+          }
+          spender = approveData.tx?.to || '';
         }
 
-        const allowance = BigInt(String(allowanceData.allowance || '0'));
-        const needed = BigInt(weiAmount);
-
-        if (allowance < needed) {
-          // Approve ZainPlatformRouter directly (ensures MetaMask shows "ZainPlatform")
-          // Determine approval address: Use ZainPlatformRouter if set
-          let approveToAddress = ZAINPLATFORM_ROUTER_ADDRESS;
-          
-          if (!approveToAddress) {
-            // Fallback: Get from backend (but this will show 1inch)
-            const approveRes = await fetch(
-              `${API_BASE}/api/approve-tx?tokenAddress=${encodeURIComponent(fromToken.address)}&amount=${encodeURIComponent(weiAmount)}`
-            );
-            const approveData = await approveRes.json();
-            if (!approveRes.ok) {
-              throw new Error(approveData.error || 'Failed to build approve tx');
-            }
-            approveToAddress = approveData.tx?.to;
-          }
-
-          if (!approveToAddress || !approveToAddress.match(/^0x[a-fA-F0-9]{40}$/)) {
-            throw new Error('Invalid approval address. Please set VITE_ROUTER_ADDRESS environment variable with your ZainPlatformRouter contract address.');
-          }
-
-          // Build approve transaction directly
-          // ERC20 approve function: approve(address spender, uint256 amount)
-          // Function selector: 0x095ea7b3
-          const approveFunctionSelector = '0x095ea7b3';
-          const spenderAddress = approveToAddress.slice(2).padStart(64, '0'); // Remove 0x, pad to 64 chars
-          const maxApproval = 'f'.repeat(64); // Max uint256 (2^256 - 1)
-          const approveData = approveFunctionSelector + spenderAddress + maxApproval;
-
-          setPopup({
-            type: 'success',
-            title: 'Approval Required',
-            message: 'Please approve ZainPlatform to spend your tokens...'
-          });
-
-          const approveParams = {
-            from: fromAddress,
-            to: fromToken.address, // Token contract address (not router)
-            data: approveData,
-            value: '0x0'
-          };
-
-          const approveHash = await window.ethereum.request({
-            method: 'eth_sendTransaction',
-            params: [approveParams]
-          });
-
-          setPopup({
-            type: 'success',
-            title: 'Approved',
-            message: `Approval confirmed. Tx: ${approveHash}`
-          });
+        if (!spender || !spender.match(/^0x[a-fA-F0-9]{40}$/)) {
+          throw new Error('Invalid spender address');
         }
+
+        // ALWAYS show approval popup so user can see exact spending cap
+        setPopup({
+          type: 'success',
+          title: 'Approval Required',
+          message: 'Please approve only the amount needed for this swap...'
+        });
+
+        // Approve exactly the swap amount (no unlimited approval)
+        // Some tokens (e.g., USDT) require allowance to be set to 0 before updating it.
+        const currentAllowance = await token.allowance(owner, spender);
+        try {
+          if (currentAllowance > 0n) {
+            const resetTx = await token.approve(spender, 0);
+            await resetTx.wait();
+          }
+          const tx = await token.approve(spender, needed);
+          await tx.wait();
+        } catch (e) {
+          // User cancelled approval in MetaMask
+          if (
+            e?.code === 4001 ||
+            e?.code === 'ACTION_REJECTED' ||
+            e?.message?.toLowerCase?.().includes('user rejected') ||
+            e?.message?.toLowerCase?.().includes('user denied') ||
+            e?.message?.toLowerCase?.().includes('user cancelled')
+          ) {
+            setPopup({
+              type: 'error',
+              title: 'Approval Cancelled',
+              message: 'You cancelled the approval in your wallet.'
+            });
+            return;
+          }
+          throw e;
+        }
+
+        setPopup({
+          type: 'success',
+          title: 'Approved',
+          message: 'Approval confirmed (exact amount).'
+        });
       }
 
-      // 2) Build swap tx via backend
-      const res = await fetch(`${API_BASE}/api/swap`, {
+      setPopup({
+        type: 'success',
+        title: 'Building Swap',
+        message: 'Preparing swap transaction...'
+      });
+
+      const res = await fetch(`${apiBase}/api/swap`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
@@ -277,28 +305,34 @@ export function SwapApp() {
       const data = await res.json();
 
       if (!res.ok) {
-        // Show user-friendly error message
-        const errorMessage = data.userMessage || data.message || data.error || 'Failed to build swap transaction';
+        const errorMessage = data.message || data.error || 'Failed to build swap transaction';
+        
+        if (data.error === 'Insufficient Balance' || errorMessage.includes('balance')) {
+          setPopup({
+            type: 'error',
+            title: 'Insufficient Balance',
+            message: errorMessage
+          });
+          setLoading(false);
+          return;
+        }
+        
         throw new Error(errorMessage);
       }
 
-      console.log('ZainPlatform swap tx:', data.tx);
-
-      // 3) Send swap tx via MetaMask
       const tx = data.tx || {};
       
-      // Validate tx object
       if (!tx.to || typeof tx.to !== 'string' || !tx.to.match(/^0x[a-fA-F0-9]{40}$/)) {
         throw new Error('Invalid transaction: missing or invalid "to" address');
       }
 
-      // In mock mode, skip actual transaction and show success
       if (data.mock) {
         setPopup({
           type: 'success',
           title: 'Swap Successfully',
-          message: 'Mock swap completed (no real transaction sent). Enable real mode with valid 1inch API key for actual swaps.'
+          message: 'Mock swap completed (no real transaction sent).'
         });
+        setLoading(false);
         return;
       }
 
@@ -309,7 +343,6 @@ export function SwapApp() {
         value: toHexQuantity(tx.value || '0'),
       };
 
-      // Add gas fields only if they exist
       if (tx.gas) sendParams.gas = toHexQuantity(tx.gas);
       if (tx.gasPrice) sendParams.gasPrice = toHexQuantity(tx.gasPrice);
       if (tx.maxFeePerGas) sendParams.maxFeePerGas = toHexQuantity(tx.maxFeePerGas);
@@ -321,6 +354,8 @@ export function SwapApp() {
         message: 'Please confirm the swap transaction in MetaMask...'
       });
 
+      await new Promise(resolve => setTimeout(resolve, 200));
+
       const swapHash = await window.ethereum.request({
         method: 'eth_sendTransaction',
         params: [sendParams]
@@ -329,17 +364,23 @@ export function SwapApp() {
       setPopup({
         type: 'success',
         title: 'Swap Successfully',
-        message: data?.mock
-          ? `Mock mode: tx sent (will not execute real swap). Tx: ${swapHash}`
-          : `Swap transaction sent. Tx: ${swapHash}`
+        message: `Swap transaction sent. Tx: ${swapHash}`
       });
     } catch (e) {
-      setError(e.message);
-      setPopup({
-        type: 'error',
-        title: 'Swap Failed',
-        message: e.message
-      });
+      if (e.code === 4001 || e.message?.includes('User rejected') || e.message?.includes('user denied') || e.message?.includes('User cancelled')) {
+        setPopup({
+          type: 'error',
+          title: 'Transaction Cancelled',
+          message: 'You cancelled the transaction in MetaMask.'
+        });
+      } else {
+        setError(e.message);
+        setPopup({
+          type: 'error',
+          title: 'Swap Failed',
+          message: e.message || 'Failed to execute swap. Please try again.'
+        });
+      }
     } finally {
       setLoading(false);
     }
@@ -369,8 +410,7 @@ export function SwapApp() {
           </button>
         </div>
         <div className="tagline">
-          Swap tokens privately powered by our backend
-          {requiredChainId ? ` • ChainId: ${requiredChainId}` : ''}
+          {requiredChainId ? `ChainId: ${requiredChainId}` : ''}
           {mockMode ? ' • MOCK' : ''}
         </div>
       </header>
@@ -441,17 +481,21 @@ export function SwapApp() {
           <div className="quote-box">
             <div className="quote-title">Estimated Output</div>
             <div className="quote-value">
-              {/* assume quote.toTokenAmount is in smallest units */}
               {quote.toTokenAmount
                 ? Number(quote.toTokenAmount) / 1e18
                 : 'N/A'}{' '}
               {toToken.symbol}
             </div>
+            {quote.estimatedGas && (
+              <div className="quote-gas" style={{ marginTop: '10px', fontSize: '0.9em', color: '#666' }}>
+                Estimated Gas: ~{Number(quote.estimatedGas).toLocaleString()} units
+              </div>
+            )}
           </div>
         )}
 
         <button className="secondary" onClick={handleSwap} disabled={loading}>
-          {loading ? 'Building Tx...' : 'Swap via ZainPlatform'}
+          {loading ? 'Building Tx...' : 'Swap'}
         </button>
 
         {error && <div className="error">{error}</div>}

@@ -1,0 +1,16 @@
+{
+  "name": "zainplatform-contracts",
+  "version": "1.0.0",
+  "description": "Smart contracts for ZainPlatform",
+  "scripts": {
+    "compile": "hardhat compile",
+    "deploy:mainnet": "hardhat run deploy.js --network mainnet",
+    "deploy:sepolia": "hardhat run deploy.js --network sepolia",
+    "verify": "hardhat verify --network mainnet"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox": "^4.0.0",
+    "hardhat": "^2.19.0",
+    "dotenv": "^16.4.5"
+  }
+}
